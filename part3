@@ -1,0 +1,185 @@
+
+            // ===============================================
+            // --- رسم قطعات چیده شده روی بوم (بخش چهارم) ---
+            // ===============================================
+            for (size_t compIndex = 0; compIndex < canvasComponents.size(); ++compIndex) {
+                const auto& comp = canvasComponents[compIndex];
+                float currentW = (comp.rotation % 180 == 0) ? comp.width : comp.height;
+                float currentH = (comp.rotation % 180 == 0) ? comp.height : comp.width;
+
+                int screenX = (int)(comp.x * zoom + cameraX);
+                int screenY = (int)(comp.y * zoom + cameraY);
+                int screenW = (int)(currentW * zoom);
+                int screenH = (int)(currentH * zoom);
+
+                SDL_Rect compRect = { screenX - screenW / 2, screenY - screenH / 2, screenW, screenH };
+
+                // رسم بدنه قطعه
+                SDL_SetRenderDrawColor(renderer, 230, 235, 240, 255);
+                SDL_RenderFillRect(renderer, &compRect);
+
+                // وضعیت خروجی/تعامل بخش ۶
+                if ((comp.type == "LED" || comp.type == "SEG7") && comp.outputHigh) {
+                    SDL_SetRenderDrawColor(renderer, 255, 230, 80, 100);
+                    SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
+                    SDL_RenderFillRect(renderer, &compRect);
+                    SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_NONE);
+                }
+
+                if ((comp.type == "SWITCH" && comp.switchOn) ||
+                    (comp.type == "BUTTON" && comp.buttonPressed)) {
+                    SDL_SetRenderDrawColor(renderer, 46, 204, 113, 255);
+                    SDL_RenderDrawLine(renderer, screenX - screenW / 3, screenY,
+                                       screenX + screenW / 3, screenY);
+                }
+
+                if (comp.hasUndefinedWarning) {
+                    SDL_SetRenderDrawColor(renderer, 231, 76, 60, 255);
+                    SDL_RenderDrawRect(renderer, &compRect);
+                }
+
+                // تغییر رنگ در صورت انتخاب (آیتم 2.2.4)
+                if (comp.isSelected) {
+                    SDL_SetRenderDrawColor(renderer, 231, 76, 60, 255); // قرمز هایلایت
+                    SDL_RenderDrawRect(renderer, &compRect);
+                    SDL_Rect innerRect = { compRect.x+1, compRect.y+1, compRect.w-2, compRect.h-2 };
+                    SDL_RenderDrawRect(renderer, &innerRect); // حاشیه ضخیم تر
+                } else {
+                    SDL_SetRenderDrawColor(renderer, 52, 152, 219, 255); // رنگ عادی
+                    SDL_RenderDrawRect(renderer, &compRect);
+                }
+
+                // چاپ اسم قطعه (برای درک چرخش و مشخصات)
+                renderText(renderer, statusFont, comp.name, screenX - 10, screenY - 20, {20, 20, 20, 255});
+                renderText(renderer, smallFont, comp.value, screenX - 10, screenY + 5, {100, 100, 100, 255});
+
+                // رسم دقیق پایه‌ها با در نظر گرفتن چرخش، زوم و Highlight
+                for (size_t pinIndex = 0; pinIndex < comp.pins.size(); ++pinIndex) {
+                    const auto& pin = comp.pins[pinIndex];
+
+                    int pinScreenX = static_cast<int>(
+                            (comp.x + pin.relX) * zoom + cameraX);
+                    int pinScreenY = static_cast<int>(
+                            (comp.y + pin.relY) * zoom + cameraY);
+
+                    if (static_cast<int>(compIndex) == hoveredPinComponent &&
+                        static_cast<int>(pinIndex) == hoveredPinIndex) {
+                        SDL_SetRenderDrawColor(renderer, 241, 196, 15, 255);
+                        SDL_Rect pinHighlight = {
+                                pinScreenX - 5, pinScreenY - 5, 10, 10
+                        };
+                        SDL_RenderFillRect(renderer, &pinHighlight);
+                    } else {
+                        SDL_SetRenderDrawColor(renderer, 46, 204, 113, 255);
+                        SDL_Rect pinRect = {
+                                pinScreenX - 3, pinScreenY - 3, 6, 6
+                        };
+                        SDL_RenderFillRect(renderer, &pinRect);
+                    }
+
+                    // رسم خط اتصال پایه به بدنه
+                    SDL_RenderDrawLine(
+                            renderer,
+                            screenX, screenY,
+                            pinScreenX, pinScreenY);
+                }
+            }
+
+            // سیم موقت هنگام اتصال پایه اول به موس
+            if (isWiring &&
+                wireStartComponent >= 0 &&
+                wireStartPin >= 0 &&
+                mouseX > SIDEBAR_WIDTH) {
+
+                SDL_FPoint start =
+                        getPinWorldPosition(wireStartComponent, wireStartPin);
+
+                SDL_FPoint end = {snappedWorldX, snappedWorldY};
+                SDL_FPoint corner = {start.x, end.y};
+
+                int sx = static_cast<int>(start.x * zoom + cameraX);
+                int sy = static_cast<int>(start.y * zoom + cameraY);
+
+                int cx = static_cast<int>(corner.x * zoom + cameraX);
+                int cy = static_cast<int>(corner.y * zoom + cameraY);
+
+                int ex = static_cast<int>(end.x * zoom + cameraX);
+                int ey = static_cast<int>(end.y * zoom + cameraY);
+
+                SDL_SetRenderDrawColor(renderer, 52, 152, 219, 255);
+                SDL_RenderDrawLine(renderer, sx, sy, cx, cy);
+                SDL_RenderDrawLine(renderer, cx, cy, ex, ey);
+            }
+
+            // رسم کادر انتخاب چندگانه (Multi-select Box)
+            if (isSelecting && mouseX > SIDEBAR_WIDTH) {
+                float startScreenX = selectStartX * zoom + cameraX;
+                float startScreenY = selectStartY * zoom + cameraY;
+                float endScreenX = worldX * zoom + cameraX;
+                float endScreenY = worldY * zoom + cameraY;
+
+                SDL_Rect selRect = {
+                        (int)std::min(startScreenX, endScreenX), (int)std::min(startScreenY, endScreenY),
+                        (int)std::abs(endScreenX - startScreenX), (int)std::abs(endScreenY - startScreenY)
+                };
+
+                SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
+                SDL_SetRenderDrawColor(renderer, 52, 152, 219, 80);
+                SDL_RenderFillRect(renderer, &selRect);
+                SDL_SetRenderDrawColor(renderer, 41, 128, 185, 255);
+                SDL_RenderDrawRect(renderer, &selRect);
+                SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_NONE);
+            }
+
+            // رسم شبح (Ghost) قطعه در زمان جای‌گذاری
+            if (!deviceToPlace.empty() && mouseX > SIDEBAR_WIDTH) {
+                int ghostX = (int)(snappedWorldX * zoom + cameraX);
+                int ghostY = (int)(snappedWorldY * zoom + cameraY);
+                SDL_Rect ghostR = { ghostX - 40, ghostY - 20, 80, 40 }; // سایز تقریبی پیش‌فرض
+                SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
+                SDL_SetRenderDrawColor(renderer, 46, 204, 113, 100); // سبز نیمه‌شفاف
+                SDL_RenderFillRect(renderer, &ghostR);
+                SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_NONE);
+                renderText(renderer, statusFont, deviceToPlace, ghostX - 20, ghostY - 10, {30, 150, 30, 255});
+            }
+
+            // کرسر قرمز رنگ Snap to Grid
+            if (mouseX > SIDEBAR_WIDTH) {
+                int screenSnapX = (int)(snappedWorldX * zoom + cameraX);
+                int screenSnapY = (int)(snappedWorldY * zoom + cameraY);
+                SDL_Rect snapCursor = {screenSnapX - 3, screenSnapY - 3, 6, 6};
+                SDL_SetRenderDrawColor(renderer, 231, 76, 60, 255);
+                SDL_RenderDrawRect(renderer, &snapCursor);
+            }
+            // ===============================================
+
+            SDL_Rect sidebar = {0, 0, SIDEBAR_WIDTH, 600 - 30};
+            SDL_SetRenderDrawColor(renderer, 220, 225, 230, 255);
+            SDL_RenderFillRect(renderer, &sidebar);
+            SDL_SetRenderDrawColor(renderer, 160, 165, 170, 255);
+            SDL_RenderDrawLine(renderer, SIDEBAR_WIDTH, 0, SIDEBAR_WIDTH, 600 - 30);
+
+            btnBackToMenu->draw(renderer);
+            btnPickDevices->draw(renderer);
+            btnRun->draw(renderer);
+            btnPause->draw(renderer);
+            btnStop->draw(renderer);
+
+            renderText(renderer, statusFont, "DEVICES", 10, 45, {80, 80, 80, 255});
+            SDL_SetRenderDrawColor(renderer, 180, 180, 180, 255);
+            SDL_RenderDrawLine(renderer, 10, 65, SIDEBAR_WIDTH - 10, 65);
+
+            int devY = 70;
+            for (size_t i = 0; i < activeDevices.size(); ++i) {
+                SDL_Rect itemRect = {5, devY, SIDEBAR_WIDTH - 10, 26};
+                if ((int)i == selectedActiveIndex) {
+                    SDL_SetRenderDrawColor(renderer, 52, 152, 219, 255);
+                    SDL_RenderFillRect(renderer, &itemRect);
+                    renderText(renderer, statusFont, activeDevices[i].id, 10, devY + 4, {255, 255, 255, 255});
+                } else {
+                    SDL_SetRenderDrawColor(renderer, 240, 240, 240, 255);
+                    SDL_RenderFillRect(renderer, &itemRect);
+                    renderText(renderer, statusFont, activeDevices[i].id, 10, devY + 4, {40, 40, 40, 255});
+                }
+                devY += 30;
+            }
