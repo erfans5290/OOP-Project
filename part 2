@@ -1,0 +1,129 @@
+
+            if (e.type == SDL_MOUSEBUTTONUP) {
+                if (e.button.button == SDL_BUTTON_LEFT) {
+                    for (auto& comp : canvasComponents) {
+                        if (comp.type == "BUTTON") comp.buttonPressed = false;
+                    }
+                    isDragging = false;
+
+                    // پایان انتخاب چندگانه و بررسی قطعات داخل کادر
+                    if (isSelecting) {
+                        isSelecting = false;
+                        float minX = std::min(selectStartX, worldX);
+                        float maxX = std::max(selectStartX, worldX);
+                        float minY = std::min(selectStartY, worldY);
+                        float maxY = std::max(selectStartY, worldY);
+
+                        for (auto& comp : canvasComponents) {
+                            if (comp.x >= minX && comp.x <= maxX && comp.y >= minY && comp.y <= maxY) {
+                                comp.isSelected = true;
+                            }
+                        }
+                    }
+                }
+                else if (e.button.button == SDL_BUTTON_RIGHT) isPanning = false;
+            }
+
+            if (e.type == SDL_MOUSEWHEEL && currentState == AppState::WORKSPACE && mouseX > SIDEBAR_WIDTH) {
+                float oldZoom = zoom;
+                if (e.wheel.y > 0) zoom *= 1.1f;
+                else if (e.wheel.y < 0) zoom /= 1.1f;
+                if (zoom < 0.1f) zoom = 0.1f;
+                if (zoom > 5.0f) zoom = 5.0f;
+                cameraX = mouseX - (mouseX - cameraX) * (zoom / oldZoom);
+                cameraY = mouseY - (mouseY - cameraY) * (zoom / oldZoom);
+                worldX = (mouseX - cameraX) / zoom;
+                worldY = (mouseY - cameraY) / zoom;
+                snappedWorldX = std::round(worldX / GRID_SIZE) * GRID_SIZE;
+                snappedWorldY = std::round(worldY / GRID_SIZE) * GRID_SIZE;
+            }
+        }
+    }
+
+    void render(SDL_Renderer* renderer) {
+        if (currentState == AppState::WORKSPACE) {
+            rebuildAllWirePaths();
+            updateHoveredElements();
+            simulatePart6();
+            wireAnimationOffset += (simulationMode == SimulationMode::RUNNING) ? 0.8f : 0.0f;
+            if (wireAnimationOffset > 10000.0f) wireAnimationOffset = 0.0f;
+        }
+
+        if (currentState == AppState::MAIN_MENU) {
+            SDL_SetRenderDrawColor(renderer, 40, 44, 52, 255);
+            SDL_RenderClear(renderer);
+            btnNewProject->draw(renderer);
+            SDL_RenderCopy(renderer, recentProjectsTitle, nullptr, &titleRect);
+            for (size_t i = 0; i < recentTextTextures.size(); ++i) SDL_RenderCopy(renderer, recentTextTextures[i], nullptr, &recentTextRects[i]);
+        }
+        else if (currentState == AppState::NEW_PROJECT_DIALOG) {
+            SDL_SetRenderDrawColor(renderer, 40, 44, 52, 255);
+            SDL_RenderClear(renderer);
+            btnA4->draw(renderer); btnA3->draw(renderer); btnCustom->draw(renderer);
+        }
+        else if (currentState == AppState::WORKSPACE || currentState == AppState::PICK_DEVICES_DIALOG) {
+            SDL_SetRenderDrawColor(renderer, 245, 247, 250, 255);
+            SDL_RenderClear(renderer);
+
+            SDL_SetRenderDrawColor(renderer, 180, 185, 195, 255);
+            float scaledGridSize = GRID_SIZE * zoom;
+            float offsetX = std::fmod(cameraX, scaledGridSize);
+            float offsetY = std::fmod(cameraY, scaledGridSize);
+            if (offsetX < 0) offsetX += scaledGridSize;
+            if (offsetY < 0) offsetY += scaledGridSize;
+
+            for (float x = std::max((float)SIDEBAR_WIDTH, offsetX); x < 900; x += scaledGridSize)
+                for (float y = offsetY; y < 600 - 30; y += scaledGridSize)
+                    SDL_RenderDrawPoint(renderer, (int)x, (int)y);
+
+            // ===============================================
+            // --- رسم سیم‌ها (بخش پنجم) ---
+            // ===============================================
+            rebuildAllWirePaths();
+
+            for (size_t wireIndex = 0; wireIndex < wires.size(); ++wireIndex) {
+                const Wire& wire = wires[wireIndex];
+
+                if (wire.points.size() < 2) {
+                    continue;
+                }
+
+                LogicState wireState = LogicState::UNDEFINED;
+                if (wire.startComponent >= 0 && wire.startComponent < static_cast<int>(canvasComponents.size())) {
+                    wireState = canvasComponents[wire.startComponent].outputForPin(wire.startPin);
+                }
+
+                if (static_cast<int>(wireIndex) == hoveredWireIndex) {
+                    SDL_SetRenderDrawColor(renderer, 230, 126, 34, 255);
+                } else if (wireState == LogicState::HIGH) {
+                    SDL_SetRenderDrawColor(renderer, 210, 50, 50, 255);
+                } else if (wireState == LogicState::LOW) {
+                    SDL_SetRenderDrawColor(renderer, 50, 100, 220, 255);
+                } else {
+                    SDL_SetRenderDrawColor(renderer, 110, 110, 110, 255);
+                }
+
+                for (size_t p = 0; p + 1 < wire.points.size(); ++p) {
+                    int x1 = static_cast<int>(
+                            wire.points[p].x * zoom + cameraX);
+                    int y1 = static_cast<int>(
+                            wire.points[p].y * zoom + cameraY);
+
+                    int x2 = static_cast<int>(
+                            wire.points[p + 1].x * zoom + cameraX);
+                    int y2 = static_cast<int>(
+                            wire.points[p + 1].y * zoom + cameraY);
+
+                    SDL_RenderDrawLine(renderer, x1, y1, x2, y2);
+                    SDL_RenderDrawLine(renderer, x1, y1 + 1, x2, y2 + 1);
+
+                    if (simulationMode == SimulationMode::RUNNING && wireState != LogicState::UNDEFINED) {
+                        float phase = std::fmod(wireAnimationOffset + static_cast<float>(p) * 12.0f, 24.0f) / 24.0f;
+                        int ax = x1 + static_cast<int>((x2 - x1) * phase);
+                        int ay = y1 + static_cast<int>((y2 - y1) * phase);
+                        SDL_SetRenderDrawColor(renderer, 255, 255, 255, 255);
+                        SDL_RenderDrawPoint(renderer, ax, ay);
+                        SDL_RenderDrawPoint(renderer, ax + 1, ay);
+                    }
+                }
+            }
